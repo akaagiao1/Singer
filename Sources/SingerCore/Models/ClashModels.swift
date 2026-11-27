@@ -185,6 +185,127 @@ public struct ProcessTrafficSummary: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct TrackedRequest: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let sequenceID: Int
+    public var connection: ClashConnection
+    public let startDate: Date
+    public var closedAt: Date?
+    public var isActive: Bool
+    public var currentUpBps: Int64
+    public var currentDownBps: Int64
+    public var maxUpBps: Int64
+    public var maxDownBps: Int64
+
+    public init(
+        id: String,
+        sequenceID: Int,
+        connection: ClashConnection,
+        startDate: Date,
+        closedAt: Date? = nil,
+        isActive: Bool = true,
+        currentUpBps: Int64 = 0,
+        currentDownBps: Int64 = 0,
+        maxUpBps: Int64 = 0,
+        maxDownBps: Int64 = 0
+    ) {
+        self.id = id
+        self.sequenceID = sequenceID
+        self.connection = connection
+        self.startDate = startDate
+        self.closedAt = closedAt
+        self.isActive = isActive
+        self.currentUpBps = currentUpBps
+        self.currentDownBps = currentDownBps
+        self.maxUpBps = maxUpBps
+        self.maxDownBps = maxDownBps
+    }
+
+    public var methodLabel: String {
+        if connection.metadata.network.lowercased() == "udp" { return "UDP" }
+        if connection.metadata.destinationPort == "443" { return "HTTPS" }
+        if connection.metadata.destinationPort == "80" { return "HTTP" }
+        return "TCP"
+    }
+
+    public func durationSeconds(now: Date = Date()) -> Int {
+        max(0, Int((closedAt ?? now).timeIntervalSince(startDate)))
+    }
+
+    public var policyDisplay: String {
+        connection.displayChain.isEmpty ? "DIRECT" : connection.displayChain
+    }
+
+    public var ruleTypeDisplay: String {
+        connection.rule.isEmpty ? "FINAL" : connection.rule
+    }
+
+    public var rulePayloadDisplay: String {
+        connection.rulePayload
+    }
+}
+
+public struct HostTrafficSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let host: String
+    public let activeCount: Int
+    public let totalCount: Int
+    public let upload: Int64
+    public let download: Int64
+    public let lastPolicy: String
+    public let lastSeen: Date
+
+    public var totalTraffic: Int64 { upload + download }
+
+    public init(
+        host: String,
+        activeCount: Int,
+        totalCount: Int,
+        upload: Int64,
+        download: Int64,
+        lastPolicy: String,
+        lastSeen: Date
+    ) {
+        self.id = host
+        self.host = host
+        self.activeCount = activeCount
+        self.totalCount = totalCount
+        self.upload = upload
+        self.download = download
+        self.lastPolicy = lastPolicy
+        self.lastSeen = lastSeen
+    }
+}
+
+public struct DeviceTrafficSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let sourceIP: String
+    public let isLocal: Bool
+    public let activeCount: Int
+    public let totalCount: Int
+    public let upload: Int64
+    public let download: Int64
+
+    public var totalTraffic: Int64 { upload + download }
+
+    public init(
+        sourceIP: String,
+        isLocal: Bool,
+        activeCount: Int,
+        totalCount: Int,
+        upload: Int64,
+        download: Int64
+    ) {
+        self.id = sourceIP
+        self.sourceIP = sourceIP
+        self.isLocal = isLocal
+        self.activeCount = activeCount
+        self.totalCount = totalCount
+        self.upload = upload
+        self.download = download
+    }
+}
+
 public struct ClashConnectionMetadata: Codable, Equatable, Sendable {
     public let network: String
     public let type: String

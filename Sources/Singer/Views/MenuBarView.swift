@@ -127,6 +127,13 @@ struct MenuBarView: View {
 
                 Spacer()
 
+                Button("监控面板") {
+                    openWindow(id: "inspector")
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
                 Button("打开主界面") {
                     openWindow(id: "main")
                     NSApp.activate(ignoringOtherApps: true)

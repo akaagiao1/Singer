@@ -44,6 +44,9 @@ public final class AppState: ObservableObject {
     @Published public var connections: [ClashConnection] = []
     @Published public var connectionHistory: [ClosedConnectionRecord] = []
     @Published public var processSummaries: [ProcessTrafficSummary] = []
+    @Published public var trackedRequests: [TrackedRequest] = []
+    @Published public var hostSummaries: [HostTrafficSummary] = []
+    @Published public var deviceSummaries: [DeviceTrafficSummary] = []
     @Published public var logs: [CoreLogEntry] = []
 
     @Published public var latencies: [UUID: Int] = [:] // -1 means timeout/error, >0 means ms
@@ -64,6 +67,9 @@ public final class AppState: ObservableObject {
     private var connectionsPollTask: Task<Void, Never>?
     private var toastClearTask: Task<Void, Never>?
     private var lastActiveByID: [String: ClashConnection] = [:]
+    private var nextSequenceID: Int = 1001
+    private var trackedByID: [String: TrackedRequest] = [:]
+    private var lastPollDate: Date = Date()
 
     public init() {
         self.state = Self.loadPersistedState(from: coreManager.stateURL)
@@ -188,8 +194,17 @@ public final class AppState: ObservableObject {
         if connectionHistory.count > 300 {
             connectionHistory = Array(connectionHistory.prefix(300))
         }
+        for (id, req) in trackedByID where req.isActive {
+            var updated = req
+            updated.isActive = false
+            updated.closedAt = now
+            updated.currentUpBps = 0
+            updated.currentDownBps = 0
+            trackedByID[id] = updated
+        }
         lastActiveByID.removeAll()
         connections = []
+        trackedRequests = trackedByID.values.sorted { $0.sequenceID < $1.sequenceID }
         rebuildProcessSummaries()
 
         statusText = "已断开"
@@ -520,12 +535,16 @@ public final class AppState: ObservableObject {
 
     public func clearConnectionHistory() {
         connectionHistory.removeAll()
+        trackedByID = trackedByID.filter { $0.value.isActive }
+        trackedRequests = trackedByID.values.sorted { $0.sequenceID < $1.sequenceID }
         rebuildProcessSummaries()
     }
 
     private func processConnectionsSnapshot(_ activeList: [ClashConnection]) {
         let activeIDs = Set(activeList.map(\.id))
         let now = Date()
+        let dt = max(0.25, now.timeIntervalSince(lastPollDate))
+        lastPollDate = now
 
         // Archive any connections that finished since the last poll
         var newlyClosed: [ClosedConnectionRecord] = []
@@ -539,13 +558,73 @@ public final class AppState: ObservableObject {
             }
         }
 
+        // Mark finished items in trackedByID
+        for (id, req) in trackedByID where req.isActive && !activeIDs.contains(id) {
+            var updated = req
+            updated.isActive = false
+            updated.closedAt = now
+            updated.currentUpBps = 0
+            updated.currentDownBps = 0
+            trackedByID[id] = updated
+        }
+
+        // Update or insert active connections in trackedByID
         var nextMap: [String: ClashConnection] = [:]
         for conn in activeList {
             nextMap[conn.id] = conn
+            if var existing = trackedByID[conn.id] {
+                let upDelta = max(0, conn.upload - existing.connection.upload)
+                let downDelta = max(0, conn.download - existing.connection.download)
+                let upBps = Int64(Double(upDelta) / dt)
+                let downBps = Int64(Double(downDelta) / dt)
+                existing.connection = conn
+                existing.isActive = true
+                existing.closedAt = nil
+                existing.currentUpBps = upBps
+                existing.currentDownBps = downBps
+                existing.maxUpBps = max(existing.maxUpBps, upBps)
+                existing.maxDownBps = max(existing.maxDownBps, downBps)
+                trackedByID[conn.id] = existing
+            } else {
+                let seq = nextSequenceID
+                nextSequenceID += 1
+                let startDate = Self.parseISO8601(conn.start) ?? now
+                trackedByID[conn.id] = TrackedRequest(
+                    id: conn.id,
+                    sequenceID: seq,
+                    connection: conn,
+                    startDate: startDate,
+                    closedAt: nil,
+                    isActive: true
+                )
+            }
         }
+
+        // Cap trackedByID at 500 entries by pruning oldest closed records
+        if trackedByID.count > 500 {
+            let closedSorted = trackedByID.values
+                .filter { !$0.isActive }
+                .sorted { $0.sequenceID < $1.sequenceID }
+            let excess = trackedByID.count - 500
+            for item in closedSorted.prefix(excess) {
+                trackedByID.removeValue(forKey: item.id)
+            }
+        }
+
         lastActiveByID = nextMap
         connections = activeList
+        trackedRequests = trackedByID.values.sorted { $0.sequenceID < $1.sequenceID }
         rebuildProcessSummaries()
+    }
+
+    private static func parseISO8601(_ raw: String) -> Date? {
+        guard !raw.isEmpty else { return nil }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = fractional.date(from: raw) { return d }
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        return standard.date(from: raw)
     }
 
     private func rebuildProcessSummaries() {
@@ -569,15 +648,37 @@ public final class AppState: ObservableObject {
             var domains: [String: DomainAgg] = [:]
         }
 
-        var seenIDs: Set<String> = []
+        struct HostAgg {
+            var host: String
+            var activeCount: Int = 0
+            var totalCount: Int = 0
+            var upload: Int64 = 0
+            var download: Int64 = 0
+            var lastPolicy: String = "DIRECT"
+            var lastSeen: Date = Date.distantPast
+        }
+
+        struct DeviceAgg {
+            var sourceIP: String
+            var isLocal: Bool
+            var activeCount: Int = 0
+            var totalCount: Int = 0
+            var upload: Int64 = 0
+            var download: Int64 = 0
+        }
+
         var byProcess: [String: ProcessAgg] = [:]
+        var byHost: [String: HostAgg] = [:]
+        var byDevice: [String: DeviceAgg] = [:]
         let now = Date()
 
-        func record(_ conn: ClashConnection, isActive: Bool, seenAt: Date) {
-            guard seenIDs.insert(conn.id).inserted else { return }
+        for req in trackedByID.values {
+            let conn = req.connection
+            let isActive = req.isActive
+            let seenAt = req.closedAt ?? now
             let procName = conn.displayProcess
             let domain = conn.displayHostOnly
-            let chain = conn.displayChain.isEmpty ? "DIRECT" : conn.displayChain
+            let chain = req.policyDisplay
 
             var p = byProcess[procName] ?? ProcessAgg(processName: procName)
             if p.processPath.isEmpty && !conn.metadata.processPath.isEmpty {
@@ -596,18 +697,30 @@ public final class AppState: ObservableObject {
             if seenAt >= d.lastSeen {
                 d.lastSeen = seenAt
                 d.lastChain = chain
-                d.lastRule = conn.rule
+                d.lastRule = req.ruleTypeDisplay
             }
-
             p.domains[domain] = d
             byProcess[procName] = p
-        }
 
-        for conn in connections {
-            record(conn, isActive: true, seenAt: now)
-        }
-        for closed in connectionHistory {
-            record(closed.connection, isActive: false, seenAt: closed.closedAt)
+            var h = byHost[domain] ?? HostAgg(host: domain)
+            if isActive { h.activeCount += 1 }
+            h.totalCount += 1
+            h.upload += conn.upload
+            h.download += conn.download
+            if seenAt >= h.lastSeen {
+                h.lastSeen = seenAt
+                h.lastPolicy = chain
+            }
+            byHost[domain] = h
+
+            let srcIP = conn.metadata.sourceIP.isEmpty ? "127.0.0.1" : conn.metadata.sourceIP
+            let isLocal = srcIP == "127.0.0.1" || srcIP == "::1" || srcIP.hasPrefix("172.19.") || srcIP.hasPrefix("fe80:")
+            var dev = byDevice[srcIP] ?? DeviceAgg(sourceIP: srcIP, isLocal: isLocal)
+            if isActive { dev.activeCount += 1 }
+            dev.totalCount += 1
+            dev.upload += conn.upload
+            dev.download += conn.download
+            byDevice[srcIP] = dev
         }
 
         processSummaries = byProcess.values.map { p in
@@ -640,6 +753,35 @@ public final class AppState: ObservableObject {
             if ($0.activeCount > 0) != ($1.activeCount > 0) {
                 return $0.activeCount > 0
             }
+            return $0.totalTraffic > $1.totalTraffic
+        }
+
+        hostSummaries = byHost.values.map { h in
+            HostTrafficSummary(
+                host: h.host,
+                activeCount: h.activeCount,
+                totalCount: h.totalCount,
+                upload: h.upload,
+                download: h.download,
+                lastPolicy: h.lastPolicy,
+                lastSeen: h.lastSeen
+            )
+        }.sorted {
+            if ($0.activeCount != $1.activeCount) { return $0.activeCount > $1.activeCount }
+            return $0.totalTraffic > $1.totalTraffic
+        }
+
+        deviceSummaries = byDevice.values.map { dev in
+            DeviceTrafficSummary(
+                sourceIP: dev.sourceIP,
+                isLocal: dev.isLocal,
+                activeCount: dev.activeCount,
+                totalCount: dev.totalCount,
+                upload: dev.upload,
+                download: dev.download
+            )
+        }.sorted {
+            if $0.isLocal != $1.isLocal { return $0.isLocal }
             return $0.totalTraffic > $1.totalTraffic
         }
     }

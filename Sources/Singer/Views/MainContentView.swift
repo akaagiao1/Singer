@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MainContentView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.openWindow) private var openWindow
     @State private var showImportSheet = false
 
     var body: some View {
@@ -73,6 +74,14 @@ struct MainContentView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    openWindow(id: "inspector")
+                    NSApp.activate(ignoringOtherApps: true)
+                } label: {
+                    Label("独立监控面板", systemImage: "macwindow.on.rectangle")
+                }
+                .help("打开 Surge 风格独立进程与请求监控面板")
+
                 Button {
                     showImportSheet = true
                 } label: {

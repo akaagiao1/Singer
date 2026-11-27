@@ -43,6 +43,14 @@ struct SingerApp: App {
         .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(width: 1120, height: 740)
 
+        Window("Singer Dashboard", id: "inspector") {
+            ConnectionsView()
+                .environmentObject(appState)
+                .frame(minWidth: 1080, minHeight: 680)
+        }
+        .windowStyle(.titleBar)
+        .defaultSize(width: 1240, height: 760)
+
         MenuBarExtra {
             MenuBarView()
                 .environmentObject(appState)

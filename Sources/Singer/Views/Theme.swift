@@ -155,4 +155,21 @@ enum Formatters {
         fmt.dateFormat = "yyyy-MM-dd"
         return fmt.string(from: Date(timeIntervalSince1970: timestamp))
     }
+
+    static func duration(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        let h = s / 3600
+        let m = (s % 3600) / 60
+        let sec = s % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, sec)
+        }
+        return String(format: "%d:%02d", m, sec)
+    }
+
+    static func fullDateTime(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return fmt.string(from: date)
+    }
 }

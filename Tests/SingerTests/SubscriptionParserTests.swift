@@ -140,4 +140,36 @@ final class SubscriptionParserTests: XCTestCase {
         XCTAssertTrue(decoded.findProcess)
         XCTAssertEqual(decoded.mixedPort, 7890)
     }
+
+    func testTrackedRequestHelpers() {
+        let connHTTPS = ClashConnection(
+            id: "1",
+            metadata: ClashConnectionMetadata(network: "tcp", destinationPort: "443", host: "claude.ai"),
+            chains: ["US-Node", "AI"],
+            rule: "RuleSet",
+            rulePayload: "ai-services"
+        )
+        let reqHTTPS = TrackedRequest(id: "1", sequenceID: 1001, connection: connHTTPS, startDate: Date())
+        XCTAssertEqual(reqHTTPS.methodLabel, "HTTPS")
+        XCTAssertEqual(reqHTTPS.policyDisplay, "AI → US-Node")
+        XCTAssertEqual(reqHTTPS.ruleTypeDisplay, "RuleSet")
+
+        let connHTTP = ClashConnection(
+            id: "2",
+            metadata: ClashConnectionMetadata(network: "tcp", destinationPort: "80", host: "example.org")
+        )
+        XCTAssertEqual(TrackedRequest(id: "2", sequenceID: 1002, connection: connHTTP, startDate: Date()).methodLabel, "HTTP")
+
+        let connUDP = ClashConnection(
+            id: "3",
+            metadata: ClashConnectionMetadata(network: "udp", destinationPort: "443", host: "quic.example.com")
+        )
+        XCTAssertEqual(TrackedRequest(id: "3", sequenceID: 1003, connection: connUDP, startDate: Date()).methodLabel, "UDP")
+
+        let connTCP = ClashConnection(
+            id: "4",
+            metadata: ClashConnectionMetadata(network: "tcp", destinationPort: "587", host: "smtp.example.net")
+        )
+        XCTAssertEqual(TrackedRequest(id: "4", sequenceID: 1004, connection: connTCP, startDate: Date()).methodLabel, "TCP")
+    }
 }

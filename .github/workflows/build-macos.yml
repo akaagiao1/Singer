@@ -1,0 +1,70 @@
+name: Build Singer macOS
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Download sing-box core
+        run: |
+          chmod +x scripts/*.sh
+          ./scripts/setup_core.sh arm64
+
+      - name: Build Singer.app bundle
+        run: NO_OPEN=1 NO_INSTALL=1 ./scripts/build_and_run.sh
+
+      - name: Package DMG and ZIP
+        run: ./scripts/package_dmg.sh
+
+      - name: Upload Singer DMG & ZIP artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Singer-macOS-arm64
+          path: |
+            build/Singer-macOS-arm64.dmg
+            build/Singer-macOS-arm64.zip
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+          else
+            TAG_NAME="v1.0.0"
+          fi
+          NOTES="## Singer macOS (Apple Silicon / arm64)
+
+          1. 下载附件中的 Singer-macOS-arm64.dmg（或 .zip）。
+          2. 打开后将 Singer.app 拖入 Applications（应用程序）。
+          3. 首次打开前在 Mac 终端执行一行解除隔离：xattr -cr /Applications/Singer.app
+          4. 之后即可直接双击运行（已内置最新 sing-box 内核）。"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" \
+              build/Singer-macOS-arm64.dmg \
+              build/Singer-macOS-arm64.zip \
+              --clobber
+          else
+            gh release create "$TAG_NAME" \
+              build/Singer-macOS-arm64.dmg \
+              build/Singer-macOS-arm64.zip \
+              --target "${{ github.sha }}" \
+              --title "Singer $TAG_NAME" \
+              --notes "$NOTES"
+          fi

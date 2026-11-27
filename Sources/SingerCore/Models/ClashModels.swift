@@ -45,6 +45,26 @@ public struct ClashConnection: Identifiable, Codable, Equatable, Sendable {
         case id, metadata, upload, download, start, chains, rule, rulePayload
     }
 
+    public init(
+        id: String,
+        metadata: ClashConnectionMetadata = ClashConnectionMetadata(),
+        upload: Int64 = 0,
+        download: Int64 = 0,
+        start: String = "",
+        chains: [String] = [],
+        rule: String = "",
+        rulePayload: String = ""
+    ) {
+        self.id = id
+        self.metadata = metadata
+        self.upload = upload
+        self.download = download
+        self.start = start
+        self.chains = chains
+        self.rule = rule
+        self.rulePayload = rulePayload
+    }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
@@ -55,6 +75,12 @@ public struct ClashConnection: Identifiable, Codable, Equatable, Sendable {
         self.chains = (try? container.decode([String].self, forKey: .chains)) ?? []
         self.rule = (try? container.decode(String.self, forKey: .rule)) ?? ""
         self.rulePayload = (try? container.decode(String.self, forKey: .rulePayload)) ?? ""
+    }
+
+    public var displayHostOnly: String {
+        if !metadata.host.isEmpty { return metadata.host }
+        if !metadata.destinationIP.isEmpty { return metadata.destinationIP }
+        return "未知目标"
     }
 
     public var displayDestination: String {
@@ -77,6 +103,85 @@ public struct ClashConnection: Identifiable, Codable, Equatable, Sendable {
 
     public var displayChain: String {
         chains.reversed().joined(separator: " → ")
+    }
+}
+
+public struct ClosedConnectionRecord: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let connection: ClashConnection
+    public let closedAt: Date
+
+    public init(connection: ClashConnection, closedAt: Date = Date()) {
+        self.id = connection.id
+        self.connection = connection
+        self.closedAt = closedAt
+    }
+}
+
+public struct ProcessDomainStat: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let domain: String
+    public let upload: Int64
+    public let download: Int64
+    public let activeCount: Int
+    public let totalCount: Int
+    public let lastChain: String
+    public let lastRule: String
+    public let lastSeen: Date
+
+    public var totalTraffic: Int64 { upload + download }
+
+    public init(
+        domain: String,
+        upload: Int64,
+        download: Int64,
+        activeCount: Int,
+        totalCount: Int,
+        lastChain: String,
+        lastRule: String,
+        lastSeen: Date
+    ) {
+        self.id = domain
+        self.domain = domain
+        self.upload = upload
+        self.download = download
+        self.activeCount = activeCount
+        self.totalCount = totalCount
+        self.lastChain = lastChain
+        self.lastRule = lastRule
+        self.lastSeen = lastSeen
+    }
+}
+
+public struct ProcessTrafficSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let processName: String
+    public let processPath: String
+    public let activeCount: Int
+    public let totalCount: Int
+    public let upload: Int64
+    public let download: Int64
+    public let domains: [ProcessDomainStat]
+
+    public var totalTraffic: Int64 { upload + download }
+
+    public init(
+        processName: String,
+        processPath: String,
+        activeCount: Int,
+        totalCount: Int,
+        upload: Int64,
+        download: Int64,
+        domains: [ProcessDomainStat]
+    ) {
+        self.id = processName
+        self.processName = processName
+        self.processPath = processPath
+        self.activeCount = activeCount
+        self.totalCount = totalCount
+        self.upload = upload
+        self.download = download
+        self.domains = domains
     }
 }
 

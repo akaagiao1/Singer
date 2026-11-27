@@ -324,6 +324,7 @@ public enum ConfigGenerator {
             "rules": routeRules,
             "final": "Proxy",
             "auto_detect_interface": true,
+            "find_process": settings.findProcess,
             "default_domain_resolver": "local_dns"
         ]
 

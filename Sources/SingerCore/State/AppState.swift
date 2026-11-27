@@ -42,6 +42,8 @@ public final class AppState: ObservableObject {
     @Published public var totalUpload: Int64 = 0
     @Published public var totalDownload: Int64 = 0
     @Published public var connections: [ClashConnection] = []
+    @Published public var connectionHistory: [ClosedConnectionRecord] = []
+    @Published public var processSummaries: [ProcessTrafficSummary] = []
     @Published public var logs: [CoreLogEntry] = []
 
     @Published public var latencies: [UUID: Int] = [:] // -1 means timeout/error, >0 means ms
@@ -61,6 +63,7 @@ public final class AppState: ObservableObject {
     private var logsTask: Task<Void, Never>?
     private var connectionsPollTask: Task<Void, Never>?
     private var toastClearTask: Task<Void, Never>?
+    private var lastActiveByID: [String: ClashConnection] = [:]
 
     public init() {
         self.state = Self.loadPersistedState(from: coreManager.stateURL)
@@ -177,7 +180,18 @@ public final class AppState: ObservableObject {
         connectedAt = nil
         currentUpBps = 0
         currentDownBps = 0
+
+        let now = Date()
+        for conn in lastActiveByID.values {
+            connectionHistory.insert(ClosedConnectionRecord(connection: conn, closedAt: now), at: 0)
+        }
+        if connectionHistory.count > 300 {
+            connectionHistory = Array(connectionHistory.prefix(300))
+        }
+        lastActiveByID.removeAll()
         connections = []
+        rebuildProcessSummaries()
+
         statusText = "已断开"
         showToast("已断开代理并恢复系统网络")
     }
@@ -496,10 +510,137 @@ public final class AppState: ObservableObject {
                 if let snap = await self.clashAPI.fetchConnections() {
                     self.totalUpload = snap.uploadTotal
                     self.totalDownload = snap.downloadTotal
-                    self.connections = snap.connections ?? []
+                    let activeList = snap.connections ?? []
+                    self.processConnectionsSnapshot(activeList)
                 }
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
+        }
+    }
+
+    public func clearConnectionHistory() {
+        connectionHistory.removeAll()
+        rebuildProcessSummaries()
+    }
+
+    private func processConnectionsSnapshot(_ activeList: [ClashConnection]) {
+        let activeIDs = Set(activeList.map(\.id))
+        let now = Date()
+
+        // Archive any connections that finished since the last poll
+        var newlyClosed: [ClosedConnectionRecord] = []
+        for (oldID, oldConn) in lastActiveByID where !activeIDs.contains(oldID) {
+            newlyClosed.append(ClosedConnectionRecord(connection: oldConn, closedAt: now))
+        }
+        if !newlyClosed.isEmpty {
+            connectionHistory.insert(contentsOf: newlyClosed, at: 0)
+            if connectionHistory.count > 300 {
+                connectionHistory = Array(connectionHistory.prefix(300))
+            }
+        }
+
+        var nextMap: [String: ClashConnection] = [:]
+        for conn in activeList {
+            nextMap[conn.id] = conn
+        }
+        lastActiveByID = nextMap
+        connections = activeList
+        rebuildProcessSummaries()
+    }
+
+    private func rebuildProcessSummaries() {
+        struct DomainAgg {
+            var upload: Int64 = 0
+            var download: Int64 = 0
+            var activeCount: Int = 0
+            var totalCount: Int = 0
+            var lastChain: String = "DIRECT"
+            var lastRule: String = ""
+            var lastSeen: Date = Date.distantPast
+        }
+
+        struct ProcessAgg {
+            var processName: String
+            var processPath: String = ""
+            var activeCount: Int = 0
+            var totalCount: Int = 0
+            var upload: Int64 = 0
+            var download: Int64 = 0
+            var domains: [String: DomainAgg] = [:]
+        }
+
+        var seenIDs: Set<String> = []
+        var byProcess: [String: ProcessAgg] = [:]
+        let now = Date()
+
+        func record(_ conn: ClashConnection, isActive: Bool, seenAt: Date) {
+            guard seenIDs.insert(conn.id).inserted else { return }
+            let procName = conn.displayProcess
+            let domain = conn.displayHostOnly
+            let chain = conn.displayChain.isEmpty ? "DIRECT" : conn.displayChain
+
+            var p = byProcess[procName] ?? ProcessAgg(processName: procName)
+            if p.processPath.isEmpty && !conn.metadata.processPath.isEmpty {
+                p.processPath = conn.metadata.processPath
+            }
+            if isActive { p.activeCount += 1 }
+            p.totalCount += 1
+            p.upload += conn.upload
+            p.download += conn.download
+
+            var d = p.domains[domain] ?? DomainAgg()
+            d.upload += conn.upload
+            d.download += conn.download
+            if isActive { d.activeCount += 1 }
+            d.totalCount += 1
+            if seenAt >= d.lastSeen {
+                d.lastSeen = seenAt
+                d.lastChain = chain
+                d.lastRule = conn.rule
+            }
+
+            p.domains[domain] = d
+            byProcess[procName] = p
+        }
+
+        for conn in connections {
+            record(conn, isActive: true, seenAt: now)
+        }
+        for closed in connectionHistory {
+            record(closed.connection, isActive: false, seenAt: closed.closedAt)
+        }
+
+        processSummaries = byProcess.values.map { p in
+            let domainStats = p.domains.map { (domain, d) in
+                ProcessDomainStat(
+                    domain: domain,
+                    upload: d.upload,
+                    download: d.download,
+                    activeCount: d.activeCount,
+                    totalCount: d.totalCount,
+                    lastChain: d.lastChain,
+                    lastRule: d.lastRule,
+                    lastSeen: d.lastSeen
+                )
+            }.sorted {
+                if $0.activeCount != $1.activeCount { return $0.activeCount > $1.activeCount }
+                return $0.totalTraffic > $1.totalTraffic
+            }
+
+            return ProcessTrafficSummary(
+                processName: p.processName,
+                processPath: p.processPath,
+                activeCount: p.activeCount,
+                totalCount: p.totalCount,
+                upload: p.upload,
+                download: p.download,
+                domains: domainStats
+            )
+        }.sorted {
+            if ($0.activeCount > 0) != ($1.activeCount > 0) {
+                return $0.activeCount > 0
+            }
+            return $0.totalTraffic > $1.totalTraffic
         }
     }
 

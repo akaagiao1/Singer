@@ -118,6 +118,7 @@ final class SubscriptionParserTests: XCTestCase {
 
         // Verify modern fields exist
         XCTAssertTrue(jsonString.contains("\"default_domain_resolver\""))
+        XCTAssertTrue(jsonString.contains("\"find_process\" : true"))
         XCTAssertTrue(jsonString.contains("\"fakeip\""))
         XCTAssertTrue(jsonString.contains("\"hijack-dns\""))
         XCTAssertTrue(jsonString.contains("\"ai-services\""))
@@ -128,5 +129,15 @@ final class SubscriptionParserTests: XCTestCase {
         XCTAssertFalse(jsonString.contains("\"interface_name\""))
         XCTAssertFalse(jsonString.contains("\"type\" : \"block\""))
         XCTAssertFalse(jsonString.contains("\"type\" : \"dns\""))
+    }
+
+    func testAppSettingsBackwardCompatibleDecoding() throws {
+        let legacyJSON = """
+        {"mixedPort":7890,"clashAPIPort":19090,"clashAPISecret":"singer-local","allowLAN":false,"systemProxyEnabled":true,"tunEnabled":false,"proxyMode":"rule","routingToggles":{"cnDirect":true,"aiGroup":true,"appleAndLanDirect":true,"adBlock":true},"ruleSetMirror":"jsdelivr","localDNS":"223.5.5.5","remoteDNS":"1.1.1.1"}
+        """
+        let data = try XCTUnwrap(legacyJSON.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: data)
+        XCTAssertTrue(decoded.findProcess)
+        XCTAssertEqual(decoded.mixedPort, 7890)
     }
 }

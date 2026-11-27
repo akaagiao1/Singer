@@ -280,11 +280,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var allowLAN: Bool
     public var systemProxyEnabled: Bool
     public var tunEnabled: Bool
+    public var findProcess: Bool
     public var proxyMode: ProxyMode
     public var routingToggles: RoutingToggles
     public var ruleSetMirror: RuleSetMirror
     public var localDNS: String
     public var remoteDNS: String
+
+    enum CodingKeys: String, CodingKey {
+        case mixedPort, clashAPIPort, clashAPISecret, allowLAN, systemProxyEnabled, tunEnabled, findProcess, proxyMode, routingToggles, ruleSetMirror, localDNS, remoteDNS
+    }
 
     public init(
         mixedPort: Int = 7890,
@@ -293,6 +298,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         allowLAN: Bool = false,
         systemProxyEnabled: Bool = true,
         tunEnabled: Bool = false,
+        findProcess: Bool = true,
         proxyMode: ProxyMode = .rule,
         routingToggles: RoutingToggles = RoutingToggles(),
         ruleSetMirror: RuleSetMirror = .jsdelivr,
@@ -305,11 +311,29 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.allowLAN = allowLAN
         self.systemProxyEnabled = systemProxyEnabled
         self.tunEnabled = tunEnabled
+        self.findProcess = findProcess
         self.proxyMode = proxyMode
         self.routingToggles = routingToggles
         self.ruleSetMirror = ruleSetMirror
         self.localDNS = localDNS
         self.remoteDNS = remoteDNS
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AppSettings()
+        self.mixedPort = try c.decodeIfPresent(Int.self, forKey: .mixedPort) ?? defaults.mixedPort
+        self.clashAPIPort = try c.decodeIfPresent(Int.self, forKey: .clashAPIPort) ?? defaults.clashAPIPort
+        self.clashAPISecret = try c.decodeIfPresent(String.self, forKey: .clashAPISecret) ?? defaults.clashAPISecret
+        self.allowLAN = try c.decodeIfPresent(Bool.self, forKey: .allowLAN) ?? defaults.allowLAN
+        self.systemProxyEnabled = try c.decodeIfPresent(Bool.self, forKey: .systemProxyEnabled) ?? defaults.systemProxyEnabled
+        self.tunEnabled = try c.decodeIfPresent(Bool.self, forKey: .tunEnabled) ?? defaults.tunEnabled
+        self.findProcess = try c.decodeIfPresent(Bool.self, forKey: .findProcess) ?? defaults.findProcess
+        self.proxyMode = try c.decodeIfPresent(ProxyMode.self, forKey: .proxyMode) ?? defaults.proxyMode
+        self.routingToggles = try c.decodeIfPresent(RoutingToggles.self, forKey: .routingToggles) ?? defaults.routingToggles
+        self.ruleSetMirror = try c.decodeIfPresent(RuleSetMirror.self, forKey: .ruleSetMirror) ?? defaults.ruleSetMirror
+        self.localDNS = try c.decodeIfPresent(String.self, forKey: .localDNS) ?? defaults.localDNS
+        self.remoteDNS = try c.decodeIfPresent(String.self, forKey: .remoteDNS) ?? defaults.remoteDNS
     }
 }
 

@@ -126,6 +126,14 @@ struct SettingsView: View {
                 }
             ))
 
+            Toggle("识别每个连接所属软件进程（推荐开启，BT 下载等超大并发时可关闭省 CPU）", isOn: Binding(
+                get: { appState.state.settings.findProcess },
+                set: {
+                    appState.state.settings.findProcess = $0
+                    Task { await appState.restartIfRunning() }
+                }
+            ))
+
             HStack {
                 Text("规则集下载源")
                     .font(.system(size: 13))
